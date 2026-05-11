@@ -159,33 +159,42 @@ class _HomeContentState extends ConsumerState<_HomeContent> with TickerProviderS
               // ── Pet Area (THE STAR — takes most of the screen) ──
               Expanded(
                 child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
                   onTapDown: _onPetTapped,
                   child: Stack(
-                    alignment: Alignment.center,
+                    clipBehavior: Clip.none,
                     children: [
-                      // The creature
-                      AnimatedBuilder(
-                        animation: _tapBounceController,
-                        builder: (context, child) {
-                          double bounce = _isTapBouncing 
-                              ? 1.0 + 0.08 * math.sin(_tapBounceController.value * math.pi)
-                              : 1.0;
-                          return Transform.scale(
-                            scale: bounce,
-                            child: SizedBox(
-                              width: screenHeight * 0.4,
-                              height: screenHeight * 0.4,
-                              child: PetDisplay(pet: pet),
-                            ),
-                          );
-                        },
+                      // Fill the stack so it has a size
+                      const SizedBox.expand(),
+                      
+                      // The creature (centered)
+                      Center(
+                        child: AnimatedBuilder(
+                          animation: _tapBounceController,
+                          builder: (context, child) {
+                            double bounce = _isTapBouncing 
+                                ? 1.0 + 0.08 * math.sin(_tapBounceController.value * math.pi)
+                                : 1.0;
+                            return Transform.scale(
+                              scale: bounce,
+                              child: SizedBox(
+                                width: screenHeight * 0.35,
+                                height: screenHeight * 0.35,
+                                child: PetDisplay(pet: pet),
+                              ),
+                            );
+                          },
+                        ),
                       ),
                       
                       // Mood text (floating under pet)
                       Positioned(
+                        left: 0,
+                        right: 0,
                         bottom: 20,
                         child: Text(
                           pet.moodDescription,
+                          textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w300,
@@ -200,11 +209,13 @@ class _HomeContentState extends ConsumerState<_HomeContent> with TickerProviderS
                         final age = DateTime.now().difference(heart.createdAt).inMilliseconds;
                         final progress = (age / 1500).clamp(0.0, 1.0);
                         return Positioned(
-                          left: heart.x,
+                          left: heart.x - 12,
                           top: heart.y - (80 * progress),
-                          child: Opacity(
-                            opacity: (1.0 - progress).clamp(0.0, 1.0),
-                            child: Text(heart.emoji, style: const TextStyle(fontSize: 24)),
+                          child: IgnorePointer(
+                            child: Opacity(
+                              opacity: (1.0 - progress).clamp(0.0, 1.0),
+                              child: Text(heart.emoji, style: const TextStyle(fontSize: 24)),
+                            ),
                           ),
                         );
                       }),
