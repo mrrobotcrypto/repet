@@ -1,11 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/models/pet_model.dart';
 import '../../../../core/providers/github_provider.dart';
 import '../../../../core/providers/pet_provider.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../widgets/health_bar.dart';
 import '../widgets/pet_display.dart';
 import '../widgets/matrix_background.dart';
 
@@ -48,6 +48,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
+// ─────────────────────────────────────────────
+// THE GAME SCREEN
+// ─────────────────────────────────────────────
+
 class _HomeContent extends ConsumerStatefulWidget {
   const _HomeContent();
 
@@ -55,8 +59,13 @@ class _HomeContent extends ConsumerStatefulWidget {
   ConsumerState<_HomeContent> createState() => _HomeContentState();
 }
 
-class _HomeContentState extends ConsumerState<_HomeContent> {
+class _HomeContentState extends ConsumerState<_HomeContent> with TickerProviderStateMixin {
   Timer? _refreshTimer;
+  
+  // Touch interaction
+  final List<_FloatingHeart> _hearts = [];
+  late AnimationController _tapBounceController;
+  bool _isTapBouncing = false;
 
   @override
   void initState() {
@@ -64,16 +73,55 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(githubProvider.notifier).checkActivity();
     });
-    // Refresh UI every minute to update countdown
     _refreshTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
+    });
+    
+    _tapBounceController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    )..addStatusListener((status) {
+      if (status == AnimationStatus.completed) {
+        _tapBounceController.reverse();
+      }
+      if (status == AnimationStatus.dismissed) {
+        setState(() => _isTapBouncing = false);
+      }
     });
   }
 
   @override
   void dispose() {
     _refreshTimer?.cancel();
+    _tapBounceController.dispose();
     super.dispose();
+  }
+
+  void _onPetTapped(TapDownDetails details) {
+    setState(() {
+      _isTapBouncing = true;
+      // Spawn hearts at tap location
+      final random = math.Random();
+      for (int i = 0; i < 3; i++) {
+        _hearts.add(_FloatingHeart(
+          x: details.localPosition.dx + random.nextDouble() * 40 - 20,
+          y: details.localPosition.dy,
+          emoji: ['💚', '✨', '💫', '🌟'][random.nextInt(4)],
+          createdAt: DateTime.now(),
+        ));
+      }
+    });
+    _tapBounceController.forward(from: 0);
+    
+    // Clean old hearts
+    Future.delayed(const Duration(seconds: 2), () {
+      if (mounted) {
+        setState(() {
+          _hearts.removeWhere((h) => 
+            DateTime.now().difference(h.createdAt).inMilliseconds > 1500);
+        });
+      }
+    });
   }
 
   Future<void> _onRefresh() async {
@@ -82,9 +130,9 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
 
   @override
   Widget build(BuildContext context) {
-    // ...
     final petState = ref.watch(petProvider);
     final githubState = ref.watch(githubProvider);
+    final screenHeight = MediaQuery.of(context).size.height;
 
     if (petState.isLoading) {
       return const Center(child: CircularProgressIndicator(color: AppColors.primary));
@@ -95,141 +143,259 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
 
     return Stack(
       children: [
+        // Layer 1: Living habitat background
         CitadelBackground(
           level: pet.architectureLevel,
           progress: pet.architectureProgress,
         ),
+
+        // Layer 2: Main content
         SafeArea(
-          child: RefreshIndicator(
-            onRefresh: _onRefresh,
-            color: AppColors.primary,
-            backgroundColor: AppColors.surface,
-            child: SingleChildScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(24.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  // Architecture Status (The Build Progress)
-                  _buildArchitectureHeader(pet),
-                  const SizedBox(height: 32),
-                  
-                  HealthBar(percentage: pet.healthPercentage),
-                  const SizedBox(height: 40),
-                  
-                  // Central Bit Character
-                  SizedBox(
-                    height: MediaQuery.of(context).size.height * 0.35,
-                    child: PetDisplay(pet: pet),
+          child: Column(
+            children: [
+              // ── Top HUD (minimal, game-style) ──
+              _buildGameHUD(pet, githubState),
+              
+              // ── Pet Area (THE STAR — takes most of the screen) ──
+              Expanded(
+                child: GestureDetector(
+                  onTapDown: _onPetTapped,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      // The creature
+                      AnimatedBuilder(
+                        animation: _tapBounceController,
+                        builder: (context, child) {
+                          double bounce = _isTapBouncing 
+                              ? 1.0 + 0.08 * math.sin(_tapBounceController.value * math.pi)
+                              : 1.0;
+                          return Transform.scale(
+                            scale: bounce,
+                            child: SizedBox(
+                              width: screenHeight * 0.4,
+                              height: screenHeight * 0.4,
+                              child: PetDisplay(pet: pet),
+                            ),
+                          );
+                        },
+                      ),
+                      
+                      // Mood text (floating under pet)
+                      Positioned(
+                        bottom: 20,
+                        child: Text(
+                          pet.moodDescription,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w300,
+                            color: AppColors.getHealthColor(pet.healthPercentage).withValues(alpha: 0.8),
+                            letterSpacing: 1,
+                          ),
+                        ),
+                      ),
+                      
+                      // Floating hearts from taps
+                      ..._hearts.map((heart) {
+                        final age = DateTime.now().difference(heart.createdAt).inMilliseconds;
+                        final progress = (age / 1500).clamp(0.0, 1.0);
+                        return Positioned(
+                          left: heart.x,
+                          top: heart.y - (80 * progress),
+                          child: Opacity(
+                            opacity: (1.0 - progress).clamp(0.0, 1.0),
+                            child: Text(heart.emoji, style: const TextStyle(fontSize: 24)),
+                          ),
+                        );
+                      }),
+                    ],
                   ),
-                  
-                  const SizedBox(height: 24),
-                  Text(
-                    pet.moodDescription,
-                    style: Theme.of(context).textTheme.displayLarge?.copyWith(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w300,
-                      color: AppColors.getHealthColor(pet.healthPercentage),
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  _buildInfoCard(githubState, pet),
-                  const SizedBox(height: 32),
-                  _buildActionButtons(githubState),
-                  const SizedBox(height: 20),
-                ],
+                ),
               ),
-            ),
+              
+              // ── Bottom Action Bar ──
+              _buildBottomBar(pet, githubState),
+            ],
           ),
         ),
       ],
     );
   }
 
-  Widget _buildArchitectureHeader(PetModel pet) {
-    return Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'CURRENT ARCHITECTURE',
-                  style: TextStyle(color: AppColors.textMuted, fontSize: 10, letterSpacing: 2),
+  // ── Game-Style HUD ──
+  Widget _buildGameHUD(PetModel pet, GitHubState githubState) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Column(
+        children: [
+          // Row 1: Evolution badge + Streak + Architecture
+          Row(
+            children: [
+              // Evolution badge
+              GestureDetector(
+                onTap: () => _showEvolutionGuide(context),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        pet.evolutionTitle,
+                        style: const TextStyle(
+                          color: AppColors.primary,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(Icons.info_outline, size: 12, color: AppColors.primary),
+                    ],
+                  ),
                 ),
+              ),
+              const Spacer(),
+              // Streak fire
+              Text(
+                '${pet.currentStreak}',
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              const Text(' 🔥', style: TextStyle(fontSize: 16)),
+              const SizedBox(width: 16),
+              // Total commits
+              Text(
+                '${pet.totalCommits}',
+                style: const TextStyle(fontSize: 14, color: AppColors.textMuted),
+              ),
+              const Text(' 📦', style: TextStyle(fontSize: 12)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          // Row 2: Health bar (thin, game-style)
+          _buildThinHealthBar(pet.healthPercentage),
+          const SizedBox(height: 4),
+          // Row 3: XP / Architecture progress
+          _buildThinXPBar(pet),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildThinHealthBar(double percentage) {
+    final color = AppColors.getHealthColor(percentage);
+    return Row(
+      children: [
+        const Text('HP', style: TextStyle(fontSize: 9, color: AppColors.textMuted, fontWeight: FontWeight.bold)),
+        const SizedBox(width: 6),
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: SizedBox(
+              height: 6,
+              child: LinearProgressIndicator(
+                value: percentage,
+                backgroundColor: Colors.white.withValues(alpha: 0.05),
+                color: color,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          '${(percentage * 100).toInt()}',
+          style: TextStyle(fontSize: 10, color: color, fontWeight: FontWeight.bold),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildThinXPBar(PetModel pet) {
+    return Row(
+      children: [
+        const Text('XP', style: TextStyle(fontSize: 9, color: AppColors.textMuted, fontWeight: FontWeight.bold)),
+        const SizedBox(width: 6),
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: SizedBox(
+              height: 4,
+              child: LinearProgressIndicator(
+                value: pet.architectureProgress,
+                backgroundColor: Colors.white.withValues(alpha: 0.03),
+                color: AppColors.accent.withValues(alpha: 0.5),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          pet.architectureRank.split(' ').first.toUpperCase(),
+          style: const TextStyle(fontSize: 9, color: AppColors.accent, fontWeight: FontWeight.bold),
+        ),
+      ],
+    );
+  }
+
+  // ── Bottom Bar ──
+  Widget _buildBottomBar(PetModel pet, GitHubState githubState) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      decoration: BoxDecoration(
+        color: AppColors.surface.withValues(alpha: 0.5),
+        border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.03))),
+      ),
+      child: Row(
+        children: [
+          // Last commit info
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('SON AKTİVİTE', style: TextStyle(fontSize: 9, color: AppColors.textMuted, letterSpacing: 1)),
                 Text(
-                  pet.architectureRank.toUpperCase(),
-                  style: const TextStyle(color: AppColors.primary, fontSize: 16, fontWeight: FontWeight.bold),
+                  githubState.lastActivity?.lastCommitTimeAgo ?? 'Bilgi yok',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
                 ),
               ],
             ),
-            GestureDetector(
-              onTap: () => _showEvolutionGuide(context),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  pet.evolutionTitle,
-                  style: const TextStyle(color: AppColors.primary, fontSize: 10, fontWeight: FontWeight.bold),
-                ),
+          ),
+          // Check button
+          SizedBox(
+            height: 44,
+            child: ElevatedButton.icon(
+              onPressed: (githubState.status == GitHubCheckStatus.loading || !githubState.canCheck)
+                  ? null
+                  : _onRefresh,
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              icon: githubState.status == GitHubCheckStatus.loading
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
+                  : const Icon(Icons.bolt, size: 18),
+              label: Text(
+                _getButtonLabel(githubState),
+                style: const TextStyle(fontSize: 12),
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(2),
-          child: LinearProgressIndicator(
-            value: pet.architectureProgress,
-            backgroundColor: Colors.white.withValues(alpha: 0.05),
-            color: AppColors.primary.withValues(alpha: 0.5),
-            minHeight: 2,
           ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildActionButtons(GitHubState githubState) {
-    return Column(
-      children: [
-        ElevatedButton.icon(
-          onPressed: (githubState.status == GitHubCheckStatus.loading || !githubState.canCheck)
-              ? null 
-              : _onRefresh,
-          icon: githubState.status == GitHubCheckStatus.loading
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
-                )
-              : const Icon(Icons.bolt),
-          label: Text(_getButtonLabel(githubState)),
-        ),
-        if (githubState.status == GitHubCheckStatus.error)
-          Padding(
-            padding: const EdgeInsets.only(top: 16),
-            child: Text(
-              githubState.errorMessage ?? 'Hata oluştu',
-              style: const TextStyle(color: AppColors.error, fontSize: 12),
-            ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 
   String _getButtonLabel(GitHubState state) {
-    if (state.status == GitHubCheckStatus.loading) return 'KONTROL EDİLİYOR...';
+    if (state.status == GitHubCheckStatus.loading) return 'KONTROL...';
     if (!state.canCheck) {
       final remaining = state.timeUntilNextCheck;
-      return '${remaining.inMinutes} dk sonra yenilenebilir';
+      return '${remaining.inMinutes} dk';
     }
-    return 'GITHUB\'I KONTROL ET';
+    return 'SYNC';
   }
 
   void _showEvolutionGuide(BuildContext context) {
@@ -247,24 +413,16 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
           children: [
             const Text(
               'EVRİM REHBERİ',
-              style: TextStyle(
-                color: AppColors.primary,
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 2,
-              ),
+              style: TextStyle(color: AppColors.primary, fontSize: 16, fontWeight: FontWeight.bold, letterSpacing: 2),
             ),
             const SizedBox(height: 24),
-            _evolutionStep('0', 'LARVA', '0-7 Gün Streak', 'Yaşamın en temel birimi. Henüz sadece bir veri parçası.'),
-            _evolutionStep('01', 'UYANIK', '7+ Gün Streak', 'Veri akışı hızlanıyor. Işık saçmaya başladı.'),
-            _evolutionStep('1010', 'OLGUN', '30+ Gün Streak', 'Karmaşık bir byte yapısına dönüştü.'),
-            _evolutionStep('∞', 'EFSANE', '90+ Gün Streak', 'Dijital evrenin sonsuz döngüsüne ulaştı.'),
-            const SizedBox(height: 16),
+            _evoRow('👶', 'LARVA', '0-7 gün', 'Küçük blob. Gözleri var, kolları yok.'),
+            _evoRow('🧒', 'UYANIK', '7+ gün', 'Kolları çıktı, el sallıyor.'),
+            _evoRow('🧑', 'OLGUN', '30+ gün', 'Devre desenleri, cyan aura.'),
+            _evoRow('👑', 'EFSANE', '90+ gün', 'Kanatlar, hale, altın parıltı.'),
+            const SizedBox(height: 12),
             const Center(
-              child: Text(
-                'NOT: Ölüm durumunda Bit tekrar 0\'a döner.',
-                style: TextStyle(color: AppColors.error, fontSize: 10),
-              ),
+              child: Text('Ölüm → Larva\'ya geri döner', style: TextStyle(color: AppColors.error, fontSize: 11)),
             ),
           ],
         ),
@@ -272,45 +430,25 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
     );
   }
 
-  Widget _evolutionStep(String bit, String title, String requirement, String desc) {
+  Widget _evoRow(String icon, String title, String req, String desc) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
+      padding: const EdgeInsets.only(bottom: 16),
       child: Row(
         children: [
-          Container(
-            width: 50,
-            height: 50,
-            decoration: BoxDecoration(
-              color: AppColors.background,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppColors.primary.withValues(alpha: 0.1)),
-            ),
-            child: Center(
-              child: Text(
-                bit,
-                style: const TextStyle(
-                  color: AppColors.primary,
-                  fontFamily: 'monospace',
-                  fontWeight: FontWeight.bold,
-                  fontSize: 18,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 16),
+          Text(icon, style: const TextStyle(fontSize: 28)),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
-                    Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                    Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                     const Spacer(),
-                    Text(requirement, style: const TextStyle(color: AppColors.primary, fontSize: 11)),
+                    Text(req, style: const TextStyle(color: AppColors.primary, fontSize: 11)),
                   ],
                 ),
-                const SizedBox(height: 4),
-                Text(desc, style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                Text(desc, style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
               ],
             ),
           ),
@@ -318,41 +456,13 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
       ),
     );
   }
+}
 
-  Widget _buildInfoCard(GitHubState githubState, dynamic pet) {
-    final lastCommitStr = githubState.lastActivity?.lastCommitTimeAgo ?? 'Bilgi yok';
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          _infoItem('STREAK', '${pet.currentStreak} 🔥'),
-          Container(width: 1, height: 40, color: Colors.white.withValues(alpha: 0.1)),
-          _infoItem('SON COMMIT', lastCommitStr),
-        ],
-      ),
-    );
-  }
-
-  Widget _infoItem(String label, String value) {
-    return Column(
-      children: [
-        Text(
-          label,
-          style: const TextStyle(color: AppColors.textMuted, fontSize: 10, letterSpacing: 1),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          value,
-          style: const TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
-        ),
-      ],
-    );
-  }
+// ── Floating Heart Model ──
+class _FloatingHeart {
+  final double x;
+  final double y;
+  final String emoji;
+  final DateTime createdAt;
+  _FloatingHeart({required this.x, required this.y, required this.emoji, required this.createdAt});
 }
