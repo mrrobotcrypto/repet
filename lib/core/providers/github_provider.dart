@@ -49,17 +49,17 @@ class GitHubState {
     );
   }
 
-  /// Whether enough time has passed to allow another API check (6 hours).
+  /// Whether enough time has passed to allow another API check (1 hour).
   bool get canCheck {
     if (lastCheckTime == null) return true;
     final elapsed = DateTime.now().toUtc().difference(lastCheckTime!);
-    return elapsed >= const Duration(hours: 6);
+    return elapsed >= const Duration(hours: 1);
   }
 
   /// Time remaining until next check is allowed.
   Duration get timeUntilNextCheck {
     if (lastCheckTime == null) return Duration.zero;
-    final nextCheck = lastCheckTime!.add(const Duration(hours: 6));
+    final nextCheck = lastCheckTime!.add(const Duration(hours: 1));
     final remaining = nextCheck.difference(DateTime.now().toUtc());
     return remaining.isNegative ? Duration.zero : remaining;
   }
