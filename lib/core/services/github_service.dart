@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 // ─────────────────────────────────────────────
@@ -140,7 +141,7 @@ class GitHubService {
     }
 
     final now = DateTime.now().toUtc();
-    final cutoff = now.subtract(const Duration(hours: 24));
+    final cutoff = now.subtract(const Duration(hours: 48));
 
     int totalCommits = 0;
     int totalPushEvents = 0;
@@ -170,16 +171,24 @@ class GitHubService {
           break;
         }
 
-        // Only count PushEvent
-        if (type == 'PushEvent') {
+        // Count accepted activity types
+        const acceptedTypes = ['PushEvent', 'CreateEvent', 'IssuesEvent', 'PullRequestEvent', 'WatchEvent'];
+        
+        if (acceptedTypes.contains(type)) {
           totalPushEvents++;
+          debugPrint('Activity Found: $type at $createdAt');
 
-          // Extract commit count from payload.size (number of commits in push)
-          final payload = event['payload'] as Map<String, dynamic>?;
-          final commitSize = payload?['size'] as int? ?? 0;
-          totalCommits += commitSize;
+          if (type == 'PushEvent') {
+            // Extract commit count from payload.size
+            final payload = event['payload'] as Map<String, dynamic>?;
+            final commitSize = payload?['size'] as int? ?? 0;
+            totalCommits += commitSize > 0 ? commitSize : 1; // Fallback to 1 if size is 0
+          } else {
+            // For other events (issue, star, repo create), treat as 1 activity unit
+            totalCommits += 1;
+          }
 
-          // Track the latest commit date
+          // Track the latest activity date
           if (latestCommitDate == null || createdAt.isAfter(latestCommitDate)) {
             latestCommitDate = createdAt;
           }
@@ -191,6 +200,8 @@ class GitHubService {
       // If we got fewer events than per_page, there are no more pages
       if (events.length < _perPage) break;
     }
+
+    debugPrint('Check Complete. Total Activity in 48h: $totalCommits units');
 
     return GitHubActivityResult(
       commitCount: totalCommits,
